@@ -775,7 +775,36 @@ QString normalizedContentRoot(const QString& stage)
   QDir dir(stage);
   const auto files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
   const auto dirs  = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-  if (files.isEmpty() && dirs.size() == 1) {
+  // A single wrapper directory is common in archives, but a single Bethesda
+  // Data directory is already a valid content root.  Unwrapping `meshes`,
+  // `SKSE`, and their peers silently installs files one level too high.
+  static const QSet<QString> dataDirectories = {"calientetools",
+                                                "f4se",
+                                                "fnis behaviors",
+                                                "fose",
+                                                "grass",
+                                                "interface",
+                                                "lodsettings",
+                                                "mcm",
+                                                "meshes",
+                                                "music",
+                                                "nemesis_engine",
+                                                "nvse",
+                                                "obse",
+                                                "scripts",
+                                                "seq",
+                                                "sfse",
+                                                "shaders",
+                                                "shadersfx",
+                                                "skse",
+                                                "sound",
+                                                "strings",
+                                                "textures",
+                                                "tools",
+                                                "video"};
+  const bool singleDataDirectory =
+      dirs.size() == 1 && dataDirectories.contains(dirs.front().fileName().toLower());
+  if (files.isEmpty() && dirs.size() == 1 && !singleDataDirectory) {
     return dirs.front().absoluteFilePath();
   }
   return stage;

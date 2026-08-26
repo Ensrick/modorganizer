@@ -61,6 +61,10 @@ priority zero loads first.
 the selected game plugin and USVFS but returns before constructing its main
 window. The child program's real exit code is propagated.
 
+Archive and staged-directory normalization unwraps a single packaging wrapper,
+but preserves conventional Bethesda Data roots such as `meshes`, `textures`,
+`scripts`, and script-extender directories such as `SKSE`.
+
 `init` auto-detects Steam, GOG, and Epic editions from the game directory. Use
 `--game-edition` to override the detected value or provide one for an
 unrecognized layout.

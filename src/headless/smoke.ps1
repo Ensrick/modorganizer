@@ -24,9 +24,15 @@ function Invoke-Headless {
 
 $fixtureRoot = Join-Path $InstanceRoot ("headless-smoke-fixtures-" + [guid]::NewGuid().ToString('N'))
 $basic = Join-Path $fixtureRoot 'basic'
+$singleDataRoot = Join-Path $fixtureRoot 'single-data-root'
+$singleSkseRoot = Join-Path $fixtureRoot 'single-skse-root'
+$wrapped = Join-Path $fixtureRoot 'wrapped'
 $fomod = Join-Path $fixtureRoot 'fomod-archive'
-New-Item -ItemType Directory -Force -Path $basic, (Join-Path $fomod 'fomod'), (Join-Path $fomod 'Base'), (Join-Path $fomod 'Option') | Out-Null
+New-Item -ItemType Directory -Force -Path $basic, (Join-Path $singleDataRoot 'meshes\weapons'), (Join-Path $singleSkseRoot 'SKSE\Plugins'), (Join-Path $wrapped 'Wrapper'), (Join-Path $fomod 'fomod'), (Join-Path $fomod 'Base'), (Join-Path $fomod 'Option') | Out-Null
 Set-Content -LiteralPath (Join-Path $basic 'HeadlessSmoke.esp') -Value 'fixture'
+Set-Content -LiteralPath (Join-Path $singleDataRoot 'meshes\weapons\RootPreserved.nif') -Value 'fixture'
+Set-Content -LiteralPath (Join-Path $singleSkseRoot 'SKSE\Plugins\RootPreserved.dll') -Value 'fixture'
+Set-Content -LiteralPath (Join-Path $wrapped 'Wrapper\Wrapped.esp') -Value 'fixture'
 Set-Content -LiteralPath (Join-Path $fomod 'fomod\ModuleConfig.xml') -Value '<config />'
 Set-Content -LiteralPath (Join-Path $fomod 'Base\HeadlessPlanned.esp') -Value 'fixture'
 Set-Content -LiteralPath (Join-Path $fomod 'Option\selected.txt') -Value 'selected'
@@ -45,6 +51,18 @@ $plan = Join-Path $fixtureRoot 'plan.json'
 Invoke-Headless init $GamePath | Out-Null
 Invoke-Headless profile-create Automation '--clone' Default '--select' | Out-Null
 $stage = Invoke-Headless '-p' Automation mod-stage $basic 'Basic Fixture' '--enable'
+Invoke-Headless '-p' Automation mod-stage $singleDataRoot 'Single Data Root Fixture' '--enable' | Out-Null
+Invoke-Headless '-p' Automation mod-stage $singleSkseRoot 'Single SKSE Root Fixture' '--enable' | Out-Null
+Invoke-Headless '-p' Automation mod-stage $wrapped 'Wrapper Fixture' '--enable' | Out-Null
+if (-not (Test-Path -LiteralPath (Join-Path $InstanceRoot 'mods\Single Data Root Fixture\meshes\weapons\RootPreserved.nif'))) {
+    throw 'Single Bethesda Data directory was incorrectly unwrapped'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $InstanceRoot 'mods\Single SKSE Root Fixture\SKSE\Plugins\RootPreserved.dll'))) {
+    throw 'Single script-extender directory was incorrectly unwrapped'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $InstanceRoot 'mods\Wrapper Fixture\Wrapped.esp'))) {
+    throw 'Ordinary single wrapper directory was not unwrapped'
+}
 Invoke-Headless '-p' Automation plugin-enable HeadlessSmoke.esp | Out-Null
 $disable = Invoke-Headless '-p' Automation mod-disable 'Basic Fixture'
 Invoke-Headless rollback $disable.transaction | Out-Null
