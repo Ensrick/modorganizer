@@ -36,6 +36,21 @@ constexpr int ExIoErr     = 74;
 constexpr int ExTempFail  = 75;
 constexpr int ExConfig    = 78;
 
+// Build identity, injected by src/CMakeLists.txt from git at configure time.
+// `sequence` is the committer epoch of the built commit: an instance stamped by
+// a higher sequence was last mutated by a NEWER controller, and an older build
+// refuses to touch it (2026-08-30 audit F0: three worktrees kept running the
+// pre-fix controller against the live profile).
+#ifndef MO2_HEADLESS_BUILD_HASH
+#define MO2_HEADLESS_BUILD_HASH "unknown"
+#endif
+#ifndef MO2_HEADLESS_BUILD_SEQUENCE
+#define MO2_HEADLESS_BUILD_SEQUENCE 0
+#endif
+constexpr const char* kBuildHash    = MO2_HEADLESS_BUILD_HASH;
+constexpr qint64 kBuildSequence     = MO2_HEADLESS_BUILD_SEQUENCE;
+constexpr const char* kBuildVersion = "0.2.0";
+
 class Failure : public std::runtime_error
 {
 public:
@@ -976,6 +991,70 @@ QJsonArray pluginEntriesJson(const QList<PluginEntry>& entries)
   return array;
 }
 
+QJsonObject controllerBuildJson()
+{
+  return {{"version", QString::fromLatin1(kBuildVersion)},
+          {"hash", QString::fromLatin1(kBuildHash)},
+          {"sequence", kBuildSequence}};
+}
+
+QString controllerStampPath(const InstanceContext& context)
+{
+  return QDir(context.root).filePath("headless/controller.version");
+}
+
+QJsonObject readControllerStamp(const InstanceContext& context)
+{
+  const QString path = controllerStampPath(context);
+  if (!QFileInfo::exists(path)) {
+    return {};
+  }
+  const auto document = QJsonDocument::fromJson(readFile(path));
+  return document.isObject() ? document.object() : QJsonObject{{"malformed", true}};
+}
+
+// Every mutating verb calls this under the instance lock: refuse when the
+// instance was last written by a newer build, otherwise record this build as
+// the latest writer.  The stamp only ever moves forward.
+void enforceControllerVersion(const InstanceContext& context, const QString& command,
+                              bool allowOlder, bool dryRun)
+{
+  const QJsonObject stamp = readControllerStamp(context);
+  const qint64 theirs     = stamp.value("sequence").toVariant().toLongLong();
+  if (theirs > kBuildSequence) {
+    if (!allowOlder) {
+      throw Failure(
+          ExConfig,
+          QString("instance %1 was last mutated by a newer controller build %2 "
+                  "(sequence %3); this executable is build %4 (sequence %5). Run the "
+                  "current controller, or pass --allow-older-controller to override.")
+              .arg(context.root, stamp.value("hash").toString())
+              .arg(theirs)
+              .arg(QString::fromLatin1(kBuildHash))
+              .arg(kBuildSequence));
+    }
+    return;  // overriding: leave the newer stamp in place
+  }
+  if (dryRun) {
+    return;
+  }
+  QJsonObject next  = controllerBuildJson();
+  next["stampedAt"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+  next["command"]   = command;
+  writeAtomic(controllerStampPath(context), jsonBytes(next));
+}
+
+QSet<QString> activePluginNames(const QList<PluginEntry>& entries)
+{
+  QSet<QString> result;
+  for (const auto& entry : entries) {
+    if (entry.enabled) {
+      result.insert(entry.name.toLower());
+    }
+  }
+  return result;
+}
+
 void restoreTransaction(const InstanceContext& context, const QString& id, bool dryRun)
 {
   requireSafeName(id, "transaction");
@@ -1047,7 +1126,7 @@ int main(int argc, char* argv[])
 {
   QCoreApplication app(argc, argv);
   QCoreApplication::setApplicationName("MO2Headless");
-  QCoreApplication::setApplicationVersion("0.1.0");
+  QCoreApplication::setApplicationVersion(kBuildVersion);
 
   QCommandLineParser parser;
   parser.setApplicationDescription(
@@ -1068,7 +1147,14 @@ int main(int argc, char* argv[])
       {"clone", "Profile to clone.", "profile"},
       {"select", "Select a newly-created profile."},
       {"enable", "Enable a staged/installed mod in the selected profile."},
-      {"replace", "Recoverably replace an existing mod directory."},
+      {"disable", "Disable a staged/installed mod in the selected profile."},
+      {"replace",
+       "Recoverably replace an existing mod directory, keeping its priority and "
+       "enabled state unless --priority/--enable/--disable say otherwise."},
+      {"allow-older-controller",
+       "Mutate an instance even if a newer controller build stamped it last."},
+      {"no-preserve-plugins",
+       "run: do not restore plugin enable markers the child dropped."},
       {"yes", "Confirm a recoverable trash operation."},
       {"priority", "Priority for a staged/installed mod.", "number"},
       {"arguments", "Arguments for run, passed as one command-line string.", "text"},
@@ -1096,7 +1182,8 @@ int main(int argc, char* argv[])
   }
   if (parser.isSet("version")) {
     std::cout << QCoreApplication::applicationName().toStdString() << ' '
-              << QCoreApplication::applicationVersion().toStdString() << '\n';
+              << QCoreApplication::applicationVersion().toStdString() << " (build "
+              << kBuildHash << ", sequence " << kBuildSequence << ")\n";
     return 0;
   }
 
@@ -1122,7 +1209,10 @@ int main(int argc, char* argv[])
     InstanceContext context(root, parser.value("profile"), !init);
 
     if (command == "status") {
-      emitJson(contextStatus(context));
+      QJsonObject status        = contextStatus(context);
+      status["controllerBuild"] = controllerBuildJson();
+      status["instanceStamp"]   = readControllerStamp(context);
+      emitJson(status);
       return 0;
     }
 
@@ -1132,6 +1222,10 @@ int main(int argc, char* argv[])
     QLockFile lock(QDir(context.root).filePath(".mo2-headless.lock"));
     if (mutating) {
       acquireLock(lock, parser.value("lock-timeout").toInt());
+      if (!init) {
+        enforceControllerVersion(context, command,
+                                 parser.isSet("allow-older-controller"), dryRun);
+      }
     }
 
     if (command == "init") {
@@ -1143,6 +1237,7 @@ int main(int argc, char* argv[])
                                       ? detectGameEdition(gamePath)
                                       : parser.value("game-edition");
       initInstance(context, gamePath, parser.value("game-name"), gameEdition, dryRun);
+      enforceControllerVersion(context, command, true, dryRun);
       emitJson({{"ok", true},
                 {"operation", "init"},
                 {"dryRun", dryRun},
@@ -1333,9 +1428,9 @@ int main(int argc, char* argv[])
       Mutation tx(context, command, dryRun);
       const QString stageParent = QDir(QFileInfo(context.mods).absolutePath())
                                       .filePath(".mo2-headless-stage-" + tx.id());
-      const QString stage       = QDir(stageParent).filePath("content");
-      const QString target      = QDir(context.mods).filePath(name);
-      const QString existing    = findModDirectory(context, name);
+      const QString stage    = QDir(stageParent).filePath("content");
+      const QString target   = QDir(context.mods).filePath(name);
+      const QString existing = findModDirectory(context, name);
       if (!existing.isEmpty() && !parser.isSet("replace")) {
         throw Failure(ExCantCreat, QString("mod already exists: %1").arg(name));
       }
@@ -1395,11 +1490,24 @@ int main(int argc, char* argv[])
 
       const auto original = readModList(context.modListPath());
       auto entries        = managedModEntries(original);
-      int index           = findModEntry(entries, name);
+      const int index     = findModEntry(entries, name);
+      std::optional<ModEntry> previous;
+      int previousPriority = -1;
       if (index >= 0) {
+        // A --replace is an in-place update (#91): the row keeps its slot and
+        // its enabled state unless the caller says otherwise.  Hoisting it to
+        // the top on every reinstall put MCM Helper above everything at 166/167.
+        previous         = entries[index];
+        previousPriority = static_cast<int>(entries.size()) - index - 1;
         entries.removeAt(index);
       }
-      ModEntry entry{name, parser.isSet("enable"), parser.isSet("enable") ? '+' : '-'};
+      bool enabled = previous ? previous->enabled : false;
+      if (parser.isSet("enable")) {
+        enabled = true;
+      } else if (parser.isSet("disable")) {
+        enabled = false;
+      }
+      ModEntry entry{name, enabled, enabled ? '+' : '-'};
       int priority = entries.size();
       if (parser.isSet("priority")) {
         bool okay = false;
@@ -1408,6 +1516,8 @@ int main(int argc, char* argv[])
           throw Failure(ExDataErr, "priority must be a non-negative integer");
         }
         priority = std::min(priority, static_cast<int>(entries.size()));
+      } else if (index >= 0) {
+        priority = static_cast<int>(entries.size()) - index;
       }
       entries.insert(entries.size() - priority, entry);
       tx.write(context.modListPath(),
@@ -1418,6 +1528,9 @@ int main(int argc, char* argv[])
                 {"mod", name},
                 {"enabled", entry.enabled},
                 {"priority", priority},
+                {"replaced", previous.has_value()},
+                {"previousPriority", previousPriority},
+                {"previousEnabled", previous ? previous->enabled : false},
                 {"transaction", tx.id()},
                 {"dryRun", dryRun}});
       return 0;
@@ -1722,6 +1835,15 @@ int main(int argc, char* argv[])
       }
       arguments << operands[0];
 
+      // Snapshot the active plugin set under the lock we already hold.  Tools
+      // run through the VFS (LOOT above all) rewrite plugins.txt and drop the
+      // enable markers; every script copy that tried to put them back has at
+      // some point put back the wrong set.  Doing it here means no caller, old
+      // or new, can lose a marker: the child decides ORDER, never activation.
+      const bool preserve           = !parser.isSet("no-preserve-plugins");
+      const auto pluginsBefore      = readPluginList(context.pluginsPath());
+      const QSet<QString> wasActive = activePluginNames(pluginsBefore);
+
       QProcess process;
       process.setProgram(mo);
       process.setArguments(arguments);
@@ -1734,18 +1856,95 @@ int main(int argc, char* argv[])
       }
       const int seconds = parser.value("timeout").toInt();
       const int timeout = seconds <= 0 ? -1 : seconds * 1000;
+      bool timedOut     = false;
       if (!process.waitForFinished(timeout)) {
         process.kill();
         process.waitForFinished(10000);
-        throw Failure(ExTempFail, "VFS process timed out");
+        timedOut = true;
       }
       const QByteArray childOut = process.readAllStandardOutput();
       const QByteArray childErr = process.readAllStandardError();
       const int exitCode        = process.exitCode();
+
+      // Whatever the child did (or failed to do), the previously-active set
+      // goes back on.  Order is the child's; a plugin the child removed from
+      // the list but that still exists is appended; one that no longer exists
+      // is reported, not resurrected.
+      QJsonObject stateDelta;
+      if (preserve) {
+        auto pluginsAfter = readPluginList(context.pluginsPath());
+        const auto discovered =
+            discoverPlugins(context, readModList(context.modListPath()));
+        QJsonArray restored, appended, missing, newlyActive;
+        QSet<QString> seenAfter;
+        bool orderChanged = pluginsAfter.size() != pluginsBefore.size();
+        for (int i = 0; i < pluginsAfter.size(); ++i) {
+          auto& entry      = pluginsAfter[i];
+          const QString lc = entry.name.toLower();
+          seenAfter.insert(lc);
+          if (!orderChanged && pluginsBefore[i].name.toLower() != lc) {
+            orderChanged = true;
+          }
+          if (wasActive.contains(lc) && !entry.enabled) {
+            entry.enabled = true;
+            restored.push_back(entry.name);
+          } else if (!wasActive.contains(lc) && entry.enabled) {
+            newlyActive.push_back(entry.name);
+          }
+        }
+        for (const auto& entry : pluginsBefore) {
+          const QString lc = entry.name.toLower();
+          if (!entry.enabled || seenAfter.contains(lc)) {
+            continue;
+          }
+          if (discovered.contains(lc)) {
+            pluginsAfter.push_back({entry.name, true});
+            appended.push_back(entry.name);
+          } else {
+            missing.push_back(entry.name);
+          }
+        }
+        QString transaction;
+        if (!restored.isEmpty() || !appended.isEmpty()) {
+          Mutation tx(context, "run-preserve-plugins", dryRun);
+          tx.write(context.pluginsPath(), serializePluginList(pluginsAfter));
+          QByteArray loadOrder;
+          for (const auto& entry : pluginsAfter) {
+            loadOrder += entry.name.toUtf8() + "\r\n";
+          }
+          tx.write(context.loadOrderPath(), loadOrder);
+          tx.commit();
+          transaction = tx.id();
+        }
+        stateDelta = {
+            {"activeBefore", static_cast<int>(wasActive.size())},
+            {"activeAfter", static_cast<int>(activePluginNames(pluginsAfter).size())},
+            {"restored", restored},
+            {"appended", appended},
+            {"missing", missing},
+            {"newlyActive", newlyActive},
+            {"orderChanged", orderChanged},
+            {"transaction",
+             transaction.isEmpty() ? QJsonValue() : QJsonValue(transaction)}};
+      } else {
+        stateDelta = {{"preserved", false}};
+      }
+
+      if (timedOut) {
+        emitJson({{"ok", false},
+                  {"operation", command},
+                  {"program", operands[0]},
+                  {"error", "VFS process timed out"},
+                  {"exitCode", ExTempFail},
+                  {"stateDelta", stateDelta}},
+                 true);
+        return ExTempFail;
+      }
       emitJson({{"ok", process.exitStatus() == QProcess::NormalExit && exitCode == 0},
                 {"operation", command},
                 {"program", operands[0]},
                 {"exitCode", exitCode},
+                {"stateDelta", stateDelta},
                 {"stdout", QString::fromUtf8(childOut)},
                 {"stderr", QString::fromUtf8(childErr)}},
                exitCode != 0);

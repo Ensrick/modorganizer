@@ -29,6 +29,35 @@ mo2_configure_target(mo2-headless NO_SOURCES WARNINGS 4 TRANSLATIONS OFF
 	AUTOMOC OFF)
 target_link_libraries(mo2-headless PRIVATE Qt6::Core)
 
+# Build identity for the headless controller: the built commit's short hash and
+# its committer epoch.  MO2Headless stamps every instance it mutates with these
+# and refuses to write an instance last stamped by a newer build.  Both git
+# calls work on a shallow checkout; without git the values fall back to
+# "unknown"/0, which the controller treats as older than any stamp.
+find_package(Git QUIET)
+set(MO2_HEADLESS_BUILD_HASH "unknown")
+set(MO2_HEADLESS_BUILD_SEQUENCE 0)
+if(GIT_FOUND)
+	execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short=12 HEAD
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+		OUTPUT_VARIABLE _mo2_headless_hash OUTPUT_STRIP_TRAILING_WHITESPACE
+		ERROR_QUIET RESULT_VARIABLE _mo2_headless_hash_rc)
+	execute_process(COMMAND ${GIT_EXECUTABLE} log -1 --format=%ct HEAD
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+		OUTPUT_VARIABLE _mo2_headless_epoch OUTPUT_STRIP_TRAILING_WHITESPACE
+		ERROR_QUIET RESULT_VARIABLE _mo2_headless_epoch_rc)
+	if(_mo2_headless_hash_rc EQUAL 0 AND _mo2_headless_hash)
+		set(MO2_HEADLESS_BUILD_HASH "${_mo2_headless_hash}")
+	endif()
+	if(_mo2_headless_epoch_rc EQUAL 0 AND _mo2_headless_epoch)
+		set(MO2_HEADLESS_BUILD_SEQUENCE "${_mo2_headless_epoch}")
+	endif()
+endif()
+message(STATUS "MO2Headless build ${MO2_HEADLESS_BUILD_HASH} sequence ${MO2_HEADLESS_BUILD_SEQUENCE}")
+target_compile_definitions(mo2-headless PRIVATE
+	MO2_HEADLESS_BUILD_HASH="${MO2_HEADLESS_BUILD_HASH}"
+	MO2_HEADLESS_BUILD_SEQUENCE=${MO2_HEADLESS_BUILD_SEQUENCE}LL)
+
 # disable translations because we want to be able to install somewhere else if
 # required
 mo2_configure_target(organizer WARNINGS 4 TRANSLATIONS OFF)

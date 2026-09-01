@@ -21,6 +21,19 @@ stable non-zero exit codes.
   conditional branches is never used as a fallback.
 - MO2's `*`-marked unmanaged DLC and Creation Club rows are preserved, excluded
   from managed-mod priorities, and not treated as missing mod directories.
+- `run` preserves plugin activation: the active set of `plugins.txt` is
+  snapshotted under the lock before the child starts and every previously
+  active plugin that still exists is re-enabled after it exits, keeping the
+  child's order. The result carries a `stateDelta` object (`restored`,
+  `appended`, `missing`, `newlyActive`, `orderChanged`, `transaction`).
+  `--no-preserve-plugins` disables this.
+- Every mutating command stamps `headless/controller.version` in the instance
+  with the build that wrote it (`hash`, `sequence` = committer epoch of the
+  built commit). A controller refuses to mutate an instance stamped by a newer
+  build (exit 78) unless `--allow-older-controller` is passed. `status` reports
+  both `controllerBuild` and `instanceStamp`.
+- `--replace` is an in-place update: the replaced mod keeps its priority and
+  enabled state unless `--priority`, `--enable` or `--disable` say otherwise.
 
 The GUI and headless controller must not mutate the same instance concurrently.
 The controller lock protects autonomous processes; MO2 itself does not yet
@@ -36,8 +49,8 @@ MO2Headless profile-create NAME [--clone PROFILE] [--select]
 MO2Headless profile-select NAME
 MO2Headless profile-trash NAME --yes
 MO2Headless mod-list [-p PROFILE]
-MO2Headless mod-stage DIRECTORY NAME [--enable] [--priority N] [--replace]
-MO2Headless mod-install ARCHIVE NAME [--install-plan PLAN] [--enable] [--replace]
+MO2Headless mod-stage DIRECTORY NAME [--enable|--disable] [--priority N] [--replace]
+MO2Headless mod-install ARCHIVE NAME [--install-plan PLAN] [--enable|--disable] [--replace]
 MO2Headless mod-enable NAME
 MO2Headless mod-disable NAME
 MO2Headless mod-priority NAME N
@@ -50,7 +63,7 @@ MO2Headless snapshot
 MO2Headless apply STATE.json
 MO2Headless audit
 MO2Headless rollback TRANSACTION_ID
-MO2Headless run PROGRAM [--arguments TEXT] [--cwd PATH] [--overwrite MOD]
+MO2Headless run PROGRAM [--arguments TEXT] [--cwd PATH] [--overwrite MOD] [--no-preserve-plugins]
 ```
 
 `mod-priority` follows MO2 semantics: priority zero is the lowest-conflict
