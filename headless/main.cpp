@@ -49,7 +49,7 @@ constexpr int ExConfig    = 78;
 #endif
 constexpr const char* kBuildHash    = MO2_HEADLESS_BUILD_HASH;
 constexpr qint64 kBuildSequence     = MO2_HEADLESS_BUILD_SEQUENCE;
-constexpr const char* kBuildVersion = "0.2.0";
+constexpr const char* kBuildVersion = "0.2.1";
 
 class Failure : public std::runtime_error
 {
@@ -1886,8 +1886,14 @@ int main(int argc, char* argv[])
             orderChanged = true;
           }
           if (wasActive.contains(lc) && !entry.enabled) {
-            entry.enabled = true;
-            restored.push_back(entry.name);
+            // only a plugin that still exists in the effective tree gets its
+            // marker back; a stale row is reported, never re-activated
+            if (discovered.contains(lc)) {
+              entry.enabled = true;
+              restored.push_back(entry.name);
+            } else {
+              missing.push_back(entry.name);
+            }
           } else if (!wasActive.contains(lc) && entry.enabled) {
             newlyActive.push_back(entry.name);
           }
