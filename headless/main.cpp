@@ -28,13 +28,14 @@
 namespace
 {
 
-constexpr int ExUsage     = 64;
-constexpr int ExDataErr   = 65;
-constexpr int ExNoInput   = 66;
-constexpr int ExCantCreat = 73;
-constexpr int ExIoErr     = 74;
-constexpr int ExTempFail  = 75;
-constexpr int ExConfig    = 78;
+constexpr int ExUsage       = 64;
+constexpr int ExDataErr     = 65;
+constexpr int ExNoInput     = 66;
+constexpr int ExUnavailable = 69;
+constexpr int ExCantCreat   = 73;
+constexpr int ExIoErr       = 74;
+constexpr int ExTempFail    = 75;
+constexpr int ExConfig      = 78;
 
 // Build identity, injected by src/CMakeLists.txt from git at configure time.
 // `sequence` is the committer epoch of the built commit: an instance stamped by
@@ -49,7 +50,7 @@ constexpr int ExConfig    = 78;
 #endif
 constexpr const char* kBuildHash    = MO2_HEADLESS_BUILD_HASH;
 constexpr qint64 kBuildSequence     = MO2_HEADLESS_BUILD_SEQUENCE;
-constexpr const char* kBuildVersion = "0.2.1";
+constexpr const char* kBuildVersion = "0.2.2";
 
 class Failure : public std::runtime_error
 {
@@ -77,6 +78,19 @@ void emitJson(const QJsonObject& object, bool error = false)
   } else {
     std::cout.write(bytes.constData(), bytes.size());
   }
+}
+
+std::optional<QJsonObject> lastJsonObject(const QByteArray& bytes)
+{
+  const auto lines = bytes.split('\n');
+  for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(it->trimmed(), &parseError);
+    if (parseError.error == QJsonParseError::NoError && document.isObject()) {
+      return document.object();
+    }
+  }
+  return std::nullopt;
 }
 
 QString absoluteClean(const QString& path)
@@ -1428,9 +1442,9 @@ int main(int argc, char* argv[])
       Mutation tx(context, command, dryRun);
       const QString stageParent = QDir(QFileInfo(context.mods).absolutePath())
                                       .filePath(".mo2-headless-stage-" + tx.id());
-      const QString stage    = QDir(stageParent).filePath("content");
-      const QString target   = QDir(context.mods).filePath(name);
-      const QString existing = findModDirectory(context, name);
+      const QString stage       = QDir(stageParent).filePath("content");
+      const QString target      = QDir(context.mods).filePath(name);
+      const QString existing    = findModDirectory(context, name);
       if (!existing.isEmpty() && !parser.isSet("replace")) {
         throw Failure(ExCantCreat, QString("mod already exists: %1").arg(name));
       }
@@ -1946,14 +1960,30 @@ int main(int argc, char* argv[])
                  true);
         return ExTempFail;
       }
-      emitJson({{"ok", process.exitStatus() == QProcess::NormalExit && exitCode == 0},
-                {"operation", command},
-                {"program", operands[0]},
-                {"exitCode", exitCode},
-                {"stateDelta", stateDelta},
-                {"stdout", QString::fromUtf8(childOut)},
-                {"stderr", QString::fromUtf8(childErr)}},
-               exitCode != 0);
+      QJsonObject result{
+          {"ok", process.exitStatus() == QProcess::NormalExit && exitCode == 0},
+          {"operation", command},
+          {"program", operands[0]},
+          {"exitCode", exitCode},
+          {"stateDelta", stateDelta},
+          {"stdout", QString::fromUtf8(childOut)},
+          {"stderr", QString::fromUtf8(childErr)}};
+
+      // ModOrganizer's headless child uses EX_UNAVAILABLE for a Steam
+      // precondition that cannot be resolved without UI.  Promote its JSON
+      // reason to the controller result so callers need not parse stderr.
+      if (exitCode == ExUnavailable) {
+        if (const auto childObject = lastJsonObject(childErr)) {
+          if ((*childObject)["error"].isString()) {
+            result["error"] = (*childObject)["error"];
+          }
+          if ((*childObject)["message"].isString()) {
+            result["message"] = (*childObject)["message"];
+          }
+        }
+      }
+
+      emitJson(result, exitCode != 0);
       return exitCode;
     }
 

@@ -23,6 +23,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #define WIN32_LEAN_AND_MEAN
 #include <QDir>
 #include <QFileInfo>
+#include <stdexcept>
 #include <tchar.h>
 #include <windows.h>
 
@@ -30,6 +31,23 @@ class Settings;
 
 namespace spawn
 {
+
+// A no-window process must never ask a question that only a visible user can
+// answer.  ProcessRunner lets this escape to the headless command so it can
+// return a stable machine-readable failure instead of collapsing the reason
+// into the generic "process did not complete" result.
+class NonInteractiveSteamError : public std::runtime_error
+{
+public:
+  NonInteractiveSteamError(const QString& code, const QString& message)
+      : std::runtime_error(message.toUtf8().constData()), m_code(code)
+  {}
+
+  const QString& code() const { return m_code; }
+
+private:
+  QString m_code;
+};
 
 /*
  * @param binary the binary to spawn

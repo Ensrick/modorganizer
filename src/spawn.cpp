@@ -647,6 +647,13 @@ bool checkSteam(QWidget* parent, const SpawnParameters& sp, const QDir& gameDire
   auto ss = getSteamStatus();
 
   if (!ss.running) {
+    if (sp.noWindow) {
+      log::error("steam isn't running; refusing a no-window launch");
+      throw NonInteractiveSteamError(
+          "steamNotRunning",
+          QObject::tr("Steam is required by the managed game but is not running"));
+    }
+
     log::debug("steam isn't running, asking to start steam");
 
     const auto c = dialogs::confirmStartSteam(parent, sp, details);
@@ -675,6 +682,14 @@ bool checkSteam(QWidget* parent, const SpawnParameters& sp, const QDir& gameDire
   }
 
   if (ss.running && !ss.accessible) {
+    if (sp.noWindow) {
+      log::error("steam is running but inaccessible; refusing a no-window launch");
+      throw NonInteractiveSteamError(
+          "steamInaccessible",
+          QObject::tr("Steam is running at a different privilege level and cannot be "
+                      "accessed by Mod Organizer"));
+    }
+
     log::debug("steam is running but is not accessible, asking to restart MO");
     const auto c = dialogs::confirmRestartAsAdminForSteam(parent, sp);
 

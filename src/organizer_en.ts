@@ -8297,6 +8297,16 @@ You can restart Mod Organizer as administrator and try launching the program aga
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <location filename="spawn.cpp" line="654"/>
+        <source>Steam is required by the managed game but is not running</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="spawn.cpp" line="689"/>
+        <source>Steam is running at a different privilege level and cannot be accessed by Mod Organizer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location filename="spawn.cpp" line="894"/>
         <source>Select binary</source>
         <translation type="unfinished"></translation>

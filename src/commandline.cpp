@@ -19,6 +19,8 @@ namespace cl
 
 using namespace MOBase;
 
+constexpr int ExUnavailable = 69;
+
 std::string pad_right(std::string s, std::size_t n, char c = ' ')
 {
   if (s.size() < n)
@@ -895,6 +897,15 @@ std::optional<int> HeadlessRunCommand::runPostOrganizer(OrganizerCore& core)
     std::cout << QJsonDocument(output).toJson(QJsonDocument::Compact).constData()
               << "\n";
     return static_cast<int>(childExit & 0x7fffffff);
+  } catch (const spawn::NonInteractiveSteamError& e) {
+    const QJsonObject output{{"ok", false},
+                             {"operation", "headless-run"},
+                             {"error", e.code()},
+                             {"message", QString::fromUtf8(e.what())},
+                             {"exitCode", ExUnavailable}};
+    std::cerr << QJsonDocument(output).toJson(QJsonDocument::Compact).constData()
+              << "\n";
+    return ExUnavailable;
   } catch (const std::exception& e) {
     const QJsonObject output{{"ok", false},
                              {"operation", "headless-run"},
