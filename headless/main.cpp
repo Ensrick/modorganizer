@@ -1442,9 +1442,9 @@ int main(int argc, char* argv[])
       Mutation tx(context, command, dryRun);
       const QString stageParent = QDir(QFileInfo(context.mods).absolutePath())
                                       .filePath(".mo2-headless-stage-" + tx.id());
-      const QString stage = QDir(stageParent).filePath("content");
-      const QString target = QDir(context.mods).filePath(name);
-      const QString existing = findModDirectory(context, name);
+      const QString stage       = QDir(stageParent).filePath("content");
+      const QString target      = QDir(context.mods).filePath(name);
+      const QString existing    = findModDirectory(context, name);
       if (!existing.isEmpty() && !parser.isSet("replace")) {
         throw Failure(ExCantCreat, QString("mod already exists: %1").arg(name));
       }
