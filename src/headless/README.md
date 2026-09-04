@@ -27,6 +27,10 @@ stable non-zero exit codes.
   child's order. The result carries a `stateDelta` object (`restored`,
   `appended`, `missing`, `newlyActive`, `orderChanged`, `transaction`).
   `--no-preserve-plugins` disables this.
+- A no-window `run` never opens Steam confirmation dialogs. If the managed
+  game requires Steam and Steam is stopped or inaccessible at another
+  privilege level, the command fails immediately with `steamNotRunning` or
+  `steamInaccessible` in its JSON result.
 - Every mutating command stamps `headless/controller.version` in the instance
   with the build that wrote it (`hash`, `sequence` = committer epoch of the
   built commit). A controller refuses to mutate an instance stamped by a newer
@@ -95,6 +99,7 @@ without invoking an installer UI. See `install-plan.schema.json`.
 - `64`: bad invocation
 - `65`: invalid or unsafe input
 - `66`: required input missing
+- `69`: required Steam process unavailable to a no-window run
 - `73`: destination cannot be created
 - `74`: I/O or child extraction failure
 - `75`: lock contention or timeout
