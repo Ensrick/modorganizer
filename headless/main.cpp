@@ -50,7 +50,7 @@ constexpr int ExConfig    = 78;
 #endif
 constexpr const char* kBuildHash    = MO2_HEADLESS_BUILD_HASH;
 constexpr qint64 kBuildSequence     = MO2_HEADLESS_BUILD_SEQUENCE;
-constexpr const char* kBuildVersion = "0.2.1";
+constexpr const char* kBuildVersion = "0.2.2";
 
 class Failure : public std::runtime_error
 {
