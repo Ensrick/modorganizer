@@ -13,8 +13,13 @@ stable non-zero exit codes.
 - Each mutation creates `headless-journal/<transaction>/transaction.json` plus
   before-images of changed files.
 - `rollback <transaction>` restores list files and reverses directory moves.
-- Replacement and removal move content into recoverable trash; nothing is
-  recursively deleted.
+- Replacement and removal move content into recoverable trash; no mod, profile
+  or user file is recursively deleted. The one exception is the controller's
+  own scratch directory `.mo2-headless-stage-<transaction>`: after a commit,
+  or after an in-memory rollback that reversed every journaled move, it is
+  removed (it held only extracted archive content; rollback needs only the
+  journaled moves). It is kept, and reported in `stageKept`, when a rollback
+  left a move unreversed or the stage holds a link or junction.
 - Archive entries containing absolute paths or `..` traversal are rejected.
 - Links in source or extracted trees are rejected.
 - FOMOD archives require a deterministic `--install-plan`; installing all

@@ -50,7 +50,7 @@ constexpr int ExConfig    = 78;
 #endif
 constexpr const char* kBuildHash    = MO2_HEADLESS_BUILD_HASH;
 constexpr qint64 kBuildSequence     = MO2_HEADLESS_BUILD_SEQUENCE;
-constexpr const char* kBuildVersion = "0.2.2";
+constexpr const char* kBuildVersion = "0.2.3";
 
 class Failure : public std::runtime_error
 {
@@ -686,6 +686,11 @@ public:
       try {
         rollbackInMemory();
         writeManifest(false, true);
+        // A rollback that reversed every journaled move needs nothing from
+        // the stage; one that did not keeps it for `rollback <id>`.
+        if (movesReversed()) {
+          removeStages();
+        }
       } catch (...) {
       }
     }
@@ -694,6 +699,14 @@ public:
   QString id() const { return m_id; }
   QString journal() const { return m_journal; }
   bool dryRun() const { return m_dryRun; }
+
+  // The controller's own scratch directory for this transaction
+  // (.mo2-headless-stage-<id>...). Journaled moves out of it are all a
+  // rollback needs, so the rest is removed after commit (#357 follow-up:
+  // 178 leftovers held 16.9 GiB).
+  void addStage(const QString& path) { m_stages.push_back(absoluteClean(path)); }
+  QJsonArray stagesRemoved() const { return m_stagesRemoved; }
+  QJsonArray stagesKept() const { return m_stagesKept; }
 
   void write(const QString& path, const QByteArray& bytes)
   {
@@ -726,9 +739,57 @@ public:
       writeManifest(true, false);
     }
     m_committed = true;
+    if (!m_dryRun) {
+      removeStages();
+    }
   }
 
 private:
+  bool movesReversed() const
+  {
+    for (const auto& move : m_moves) {
+      if (QFileInfo::exists(move["to"].toString()) ||
+          !QFileInfo::exists(move["from"].toString())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Removes only a directory named .mo2-headless-stage-<this id>... beside
+  // the mods or profiles directory, and never one holding a link or junction
+  // (extraction and copyTree reject links, so that means something is wrong).
+  void removeStages()
+  {
+    for (const auto& stage : m_stages) {
+      const QFileInfo info(stage);
+      if (!info.exists()) {
+        continue;
+      }
+      const bool named     = info.fileName().startsWith(".mo2-headless-stage-" + m_id);
+      const QString parent = absoluteClean(info.absolutePath());
+      const bool placed =
+          parent.compare(absoluteClean(QFileInfo(m_context.mods).absolutePath()),
+                         Qt::CaseInsensitive) == 0 ||
+          parent.compare(absoluteClean(QFileInfo(m_context.profiles).absolutePath()),
+                         Qt::CaseInsensitive) == 0;
+      bool linked = info.isSymLink() || info.isJunction();
+      QDirIterator it(
+          stage, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
+          QDirIterator::Subdirectories);
+      while (!linked && it.hasNext()) {
+        it.next();
+        linked = it.fileInfo().isSymLink() || it.fileInfo().isJunction();
+      }
+      if (!named || !placed || linked || !info.isDir() ||
+          !QDir(stage).removeRecursively()) {
+        m_stagesKept.push_back(stage);
+      } else {
+        m_stagesRemoved.push_back(stage);
+      }
+    }
+  }
+
   void backup(const QString& path)
   {
     const QString clean = absoluteClean(path);
@@ -798,6 +859,9 @@ private:
   QString m_journal;
   QList<QJsonObject> m_files;
   QList<QJsonObject> m_moves;
+  QStringList m_stages;
+  QJsonArray m_stagesRemoved;
+  QJsonArray m_stagesKept;
 };
 
 QString findCaseInsensitiveDirectory(const QString& parent, const QString& name)
@@ -1420,6 +1484,7 @@ int main(int argc, char* argv[])
       const QString stage =
           QDir(QFileInfo(context.profiles).absolutePath())
               .filePath(".mo2-headless-stage-" + tx.id() + "-profile");
+      tx.addStage(stage);
       if (!dryRun) {
         const QString clone = parser.value("clone");
         if (!clone.isEmpty()) {
@@ -1545,6 +1610,7 @@ int main(int argc, char* argv[])
       Mutation tx(context, command, dryRun);
       const QString stageParent = QDir(QFileInfo(context.mods).absolutePath())
                                       .filePath(".mo2-headless-stage-" + tx.id());
+      tx.addStage(stageParent);
       const QString stage    = QDir(stageParent).filePath("content");
       const QString target   = QDir(context.mods).filePath(name);
       const QString existing = findModDirectory(context, name);
@@ -1648,6 +1714,8 @@ int main(int argc, char* argv[])
                 {"replaced", previous.has_value()},
                 {"previousPriority", previousPriority},
                 {"previousEnabled", previous ? previous->enabled : false},
+                {"stageRemoved", tx.stagesRemoved()},
+                {"stageKept", tx.stagesKept()},
                 {"transaction", tx.id()},
                 {"dryRun", dryRun}});
       return 0;
